@@ -239,97 +239,283 @@
 ! Evaluate energy contribution from acetylenic bonds - this is
 ! a correction to account for the extra stabilization of yne bonds
 !
-  use common_arrays_C, only : nat, coord, nbonds, ibonds
-  use molkst_C, only : numat, method_pm6, method_pm7, method_pm6_org, method_pm8
-  implicit none
-  integer :: i, j, k
-  double precision :: rab, rmin, rmax, param1, param2, sum
+!   E = 12 * sum over C-C pairs of s(r_ij) * w(cn_i) * w(cn_j)
 !
-! C-C double bond length = 1.34 Angstroms
-! C-C triple bond length = 1.20 Angstroms
+! s(r) switches the correction off between the triple and double bond lengths
+! (cc3_switch).  w(cn) restricts it to acetylenic carbons, carbon atoms with two
+! neighbours, as when the PM6 and PM7 parameters were optimized: cn is a smooth
+! coordination number (cc3_cn), w = 1 for cn <= 2.4 and w = 0 for cn >= 2.8, so a
+! compressed C=C double bond (cn of about 3) is not corrected.  The pairs are
+! found from the geometry (with periodic images), not from the bond list, so the
+! energy is a smooth function of the coordinates.
 !
-    rmin = 1.21d0
-    rmax = 1.33d0
-    param1 = -5.d0
-    param2 = 25.d0
-    if ( .not. (method_pm6 .or. method_pm7 .or. method_pm6_org .or. method_pm8)) then
-      C_triple_bond_C = 0.d0
-      return
-    end if
-    sum = 0.d0
-    do i = 1, numat
-      if (nat(i) == 6) then
-!
-!  Possible triple bond
-!
-        do k = 1, nbonds(i)
-          j = ibonds(k,i)
-          if (j > i) cycle
-          if(nat(j) == 6) then
-            rab = (coord(1,i) - coord(1,j))**2 + (coord(2,i) - coord(2,j))**2 + (coord(3,i) - coord(3,j))**2
-            if (rab < rmin**2) sum = sum + 1.d0
-            if (rab >= rmin**2 .and. rab < rmax**2) then
-              rab = (dsqrt(rab) - rmin) / (rmax - rmin)
-              sum = sum + 1.d0 - 10.d0*rab**3 + 15.d0*rab**4 - 6.d0*rab**5 + &
-              (param1+rab*param2)*(rab**3 - 3.d0*rab**4 + 3.d0*rab**5 - rab**6)
-            end if
-          end if
-        end do
-!
-!   Carbon atom "i" is attached to two other atoms, and is attached to carbon atom "j"
-!   and the i-j distance indicates that the bond is acetylenic.
-!
-      end if
-    end do
-    C_triple_bond_C = sum*12.d0  !  (The value "12" was determined empirically
+    implicit none
+    double precision :: energy, dummy(3, 1)
+    call cc3_eval(.false., energy, dummy)
+    C_triple_bond_C = energy
   end function C_triple_bond_C
   subroutine C_triple_bond_C_deriv(dxyz)
-    use common_arrays_C, only : nat, coord, nbonds, ibonds
-    use molkst_C, only : numat, method_pm6, method_pm7, method_pm6_org, method_pm8, l123
+!
+!  Add the Cartesian gradient of C_triple_bond_C (kcal/mol/Angstrom) to dxyz
+!
     implicit none
-    integer :: i, j, k, ic, jc
-    double precision :: rab, rmin, rmax, param1, param2, drab, dsum, dx, dy, dz
-    double precision, intent (inout) ::  dxyz(3, numat*l123)
-      rmin = 1.21d0
-      rmax = 1.33d0
-      param1 = -5.d0
-      param2 = 25.d0
-      if ( .not. (method_pm6 .or. method_pm7 .or. method_pm6_org .or. method_pm8)) then
-        return
-      end if
-      do i = 1, numat
-        if (nat(i) == 6) then
-          do k = 1, nbonds(i)
-            j = ibonds(k,i)
-            if (j > i) cycle
-            if(nat(j) == 6) then
-              rab = (coord(1,i) - coord(1,j))**2 + (coord(2,i) - coord(2,j))**2 + (coord(3,i) - coord(3,j))**2
-              if (rab >= rmin**2 .and. rab < rmax**2) then
-                drab = 0.5d0/(dsqrt(rab) * (rmax - rmin))
-                rab = (dsqrt(rab) - rmin) / (rmax - rmin)
-                dx = 2.d0*(coord(1,i) - coord(1,j))*drab
-                dy = 2.d0*(coord(2,i) - coord(2,j))*drab
-                dz = 2.d0*(coord(3,i) - coord(3,j))*drab
-                dsum = - 10.d0*3.d0*rab**2 + 15.d0*4.d0*rab**3 - 6.d0*5.d0*rab**4 + &
-                (param1+rab*param2)*(3.d0*rab**2 - 3.d0*4.d0*rab**3 + 3.d0*5.d0*rab**4 - 6.d0*rab**5) + &
-                param2*(rab**3 - 3.d0*rab**4 + 3.d0*rab**5 - rab**6)
+    double precision, intent (inout) :: dxyz(3, *)
+    double precision :: energy
+    call cc3_eval(.true., energy, dxyz)
+  end subroutine C_triple_bond_C_deriv
+  subroutine cc3_eval(lgrad, energy, dxyz)
 !
-!  In solids, dxyz holds l123 cell images per atom; use the central-cell image
+!  Energy of the C-C triple bond correction and, if lgrad, its gradient added to
+!  dxyz (in solids dxyz holds l123 cell images per atom, see hb_slot).
 !
-                ic = (i - 1)*l123 + (l123 + 1)/2
-                jc = (j - 1)*l123 + (l123 + 1)/2
-                dxyz(1, ic) = dxyz(1, ic) + 12.d0*dsum*dx
-                dxyz(2, ic) = dxyz(2, ic) + 12.d0*dsum*dy
-                dxyz(3, ic) = dxyz(3, ic) + 12.d0*dsum*dz
-                dxyz(1, jc) = dxyz(1, jc) - 12.d0*dsum*dx
-                dxyz(2, jc) = dxyz(2, jc) - 12.d0*dsum*dy
-                dxyz(3, jc) = dxyz(3, jc) - 12.d0*dsum*dz
+!  The pairs are atom i of the central cell and every image of carbon atom j >= i
+!  closer than rmax (an atom and its own images in one direction only), found on
+!  the atom grid and kept in a list.  The coordination number of each carbon atom
+!  in a pair is evaluated once, and its gradient terms are summed per atom.
+!
+    use common_arrays_C, only : nat, coord
+    use molkst_C, only : numat, id, l1u, l2u, l3u, method_pm6, method_pm7, method_pm6_org, &
+      method_pm8
+    use atom_grid_C, only : grid_init, grid_near, grid_free
+    implicit none
+    logical, intent (in) :: lgrad
+    double precision, intent (out) :: energy
+    double precision, intent (inout) :: dxyz(3, *)
+    integer, external :: hb_slot
+    double precision, parameter :: rmax = 1.33d0
+    integer :: i, j, k, n, nc, npair, ncarbon, i1, i2, i3, ic, jc
+    integer, allocatable :: cand(:), pair(:,:), tmp(:,:)
+    double precision :: r, v(3), x(3), s, ds, wij
+    double precision, allocatable :: cn(:), w(:), dw(:), gcn(:)
+    energy = 0.d0
+    if ( .not. (method_pm6 .or. method_pm7 .or. method_pm6_org .or. method_pm8)) return
+    ncarbon = count(nat(1:numat) == 6)
+    if (ncarbon == 0 .or. (ncarbon == 1 .and. id == 0)) return
+!
+!  The pairs (i, j, cell) closer than rmax
+!
+    allocate (cand(numat), pair(5, ncarbon))
+    npair = 0
+    call grid_init (rmax + 1.d-3, l1u, l2u, l3u)
+    do i = 1, numat
+      if (nat(i) /= 6) cycle
+      call grid_near (i, i, numat, cand, nc)
+      do n = 1, nc
+        j = cand(n)
+        if (nat(j) /= 6) cycle
+        do i1 = -l1u, l1u
+          do i2 = -l2u, l2u
+            do i3 = -l3u, l3u
+              if (j == i .and. .not. (i1 > 0 .or. (i1 == 0 .and. (i2 > 0 .or. (i2 == 0 .and. i3 > 0))))) cycle
+              call cc3_vec(i, j, (/i1, i2, i3/), r, v)
+              if (r >= rmax) cycle
+              if (npair == size(pair, 2)) then
+                allocate (tmp(5, 2*npair))
+                tmp(:, 1:npair) = pair
+                call move_alloc (tmp, pair)
               end if
-            end if
+              npair = npair + 1
+              pair(:, npair) = (/i, j, i1, i2, i3/)
+            end do
           end do
+        end do
+      end do
+    end do
+    call grid_free ()
+    if (npair == 0) then
+      deallocate (cand, pair)
+      return
+    end if
+!
+!  Energy, distance gradient, and coordination-number terms summed per atom
+!
+    allocate (cn(numat), w(numat), dw(numat), gcn(numat))
+    cn = -1.d0
+    gcn = 0.d0
+    call grid_init (cc3_cn_cut(), l1u, l2u, l3u)
+    do k = 1, npair
+      i = pair(1, k)
+      j = pair(2, k)
+      do n = 1, 2
+        ic = pair(n, k)
+        if (cn(ic) < 0.d0) then
+          call cc3_cn(ic, cand, cn(ic), .false., 0.d0, dxyz)
+          call cc3_step((cn(ic) - 2.4d0)/0.4d0, w(ic), dw(ic))
+          dw(ic) = dw(ic)/0.4d0
         end if
       end do
-  end subroutine C_triple_bond_C_deriv
+      call cc3_vec(i, j, pair(3:5, k), r, v)
+      call cc3_switch(r, s, ds)
+      wij = w(i)*w(j)
+      energy = energy + s*wij
+      if (.not. lgrad) cycle
+      if (ds /= 0.d0 .and. wij /= 0.d0) then
+!
+!  v is the vector from the image of j to atom i
+!
+        ic = hb_slot(i, (/0, 0, 0/)) + 1
+        jc = hb_slot(j, pair(3:5, k)) + 1
+        dxyz(:, ic) = dxyz(:, ic) + 12.d0*ds*wij*v(:)/r
+        dxyz(:, jc) = dxyz(:, jc) - 12.d0*ds*wij*v(:)/r
+      end if
+      gcn(i) = gcn(i) + 12.d0*s*w(j)*dw(i)
+      gcn(j) = gcn(j) + 12.d0*s*w(i)*dw(j)
+    end do
+    energy = energy*12.d0  !  (The value "12" was determined empirically
+    if (lgrad) then
+      do i = 1, numat
+        if (gcn(i) /= 0.d0) call cc3_cn(i, cand, cn(i), .true., gcn(i), dxyz)
+      end do
+    end if
+    call grid_free ()
+    deallocate (cand, pair, cn, w, dw, gcn)
+  contains
+    subroutine cc3_vec(a, b, cell, rr, vv)
+!
+!  Vector from image "cell" of atom b to atom a, and its length
+!
+      integer, intent (in) :: a, b, cell(3)
+      double precision, intent (out) :: rr, vv(3)
+      x = coord(:, b)
+      if (id /= 0) call hb_pos(coord, b, cell, x)
+      vv(:) = coord(:, a) - x(:)
+      rr = sqrt(vv(1)**2 + vv(2)**2 + vv(3)**2)
+    end subroutine cc3_vec
+    double precision function cc3_cn_cut()
+!
+!  Distance beyond which no atom adds to the coordination number of a carbon atom
+!
+      double precision, external :: cc3_radius
+      integer :: m
+      cc3_cn_cut = 0.d0
+      do m = 1, numat
+        cc3_cn_cut = max(cc3_cn_cut, cc3_radius(nat(m)))
+      end do
+      cc3_cn_cut = 2.5d0*4.d0/3.d0*(cc3_radius(6) + cc3_cn_cut) + 1.d-3
+    end function cc3_cn_cut
+  end subroutine cc3_eval
+  double precision function cc3_radius(z)
+!
+!  Covalent radius used for coordination numbers: the D3 radius (Pyykko), the
+!  radius of H for the capping atom Cb, and 0 for the other pseudo-atoms
+!  (sparkles, +3, -3, Mi), which are not bonded neighbours
+!
+    use atomradii_C, only : atom_radius_d3
+    implicit none
+    integer, intent (in) :: z
+    cc3_radius = 0.d0
+    if (z <= 94) cc3_radius = atom_radius_d3(z)
+    if (z == 102) cc3_radius = atom_radius_d3(1)
+  end function cc3_radius
+  subroutine cc3_cn(i, cand, cn, lgrad, factor, dxyz)
+!
+!  Coordination number of atom i: a sum over the other atoms k (every image, and
+!  the images of atom i itself) of the counting function of the D3 dispersion
+!  correction, tapered to zero at long range (cc3_count).  If lgrad, factor times
+!  its gradient is added to dxyz instead.  The atom grid must have been set up
+!  with the cutoff of cc3_eval (cc3_cn_cut).
+!
+    use common_arrays_C, only : nat, coord
+    use molkst_C, only : numat, id, l1u, l2u, l3u
+    use atom_grid_C, only : grid_near
+    implicit none
+    integer, intent (in) :: i
+    integer, intent (inout) :: cand(*)
+    double precision, intent (out) :: cn
+    logical, intent (in) :: lgrad
+    double precision, intent (in) :: factor
+    double precision, intent (inout) :: dxyz(3, *)
+    integer, external :: hb_slot
+    double precision, external :: cc3_radius
+    integer :: n, nc, k, i1, i2, i3, ic, kc
+    double precision :: x(3), v(3), r, rco, f, df
+    cn = 0.d0
+    ic = hb_slot(i, (/0, 0, 0/)) + 1
+    call grid_near (i, 1, numat, cand, nc)
+    do n = 1, nc
+      k = cand(n)
+      if (cc3_radius(nat(k)) == 0.d0) cycle
+      rco = 4.d0/3.d0*(cc3_radius(nat(i)) + cc3_radius(nat(k)))
+      do i1 = -l1u, l1u
+        do i2 = -l2u, l2u
+          do i3 = -l3u, l3u
+            x = coord(:, k)
+            if (id /= 0) call hb_pos(coord, k, (/i1, i2, i3/), x)
+            v(:) = x(:) - coord(:, i)
+            r = sqrt(v(1)**2 + v(2)**2 + v(3)**2)
+            if (r < 1.d-8 .or. r >= 2.5d0*rco) cycle
+            call cc3_count(r, rco, f, df)
+            cn = cn + f
+            if (lgrad) then
+!
+!  v is the vector from atom i to the image of atom k
+!
+              kc = hb_slot(k, (/i1, i2, i3/)) + 1
+              dxyz(:, kc) = dxyz(:, kc) + factor*df*v(:)/r
+              dxyz(:, ic) = dxyz(:, ic) - factor*df*v(:)/r
+            end if
+          end do
+        end do
+      end do
+    end do
+  end subroutine cc3_cn
+  subroutine cc3_count(r, rco, f, df)
+!
+!  Counting function of the D3 dispersion correction, 1/(1 + exp(-16*(rco/r - 1))),
+!  times a taper from 1 at r = 2*rco to 0 at r = 2.5*rco (cc3_step); at 2*rco the
+!  counting function is 3e-4.  f and df = df/dr.
+!
+    implicit none
+    double precision, intent (in) :: r, rco
+    double precision, intent (out) :: f, df
+    double precision :: c, tp, dtp
+    c = 1.d0/(1.d0 + exp(-16.d0*(rco/r - 1.d0)))
+    call cc3_step((r/rco - 2.d0)/0.5d0, tp, dtp)
+    f = c*tp
+    df = -16.d0*rco/r**2*c*(1.d0 - c)*tp + c*dtp/(0.5d0*rco)
+  end subroutine cc3_count
+  subroutine cc3_switch(r, s, ds)
+!
+!  Distance switch of the C-C triple bond correction: s = 1 below rmin (a C-C triple
+!  bond), s = 0 above rmax (a C-C double bond or longer), and in between a degree-7
+!  polynomial with continuous first and second derivatives (ds = ds/dr).
+!
+!  C-C double bond length = 1.34 Angstroms
+!  C-C triple bond length = 1.20 Angstroms
+!
+    implicit none
+    double precision, intent (in) :: r
+    double precision, intent (out) :: s, ds
+    double precision, parameter :: rmin = 1.21d0, rmax = 1.33d0, param1 = -5.d0, param2 = 25.d0
+    double precision :: t
+    t = (r - rmin) / (rmax - rmin)
+    call cc3_step(t, s, ds)
+    if (t > 0.d0 .and. t < 1.d0) then
+      s = s + (param1+t*param2)*(t**3 - 3.d0*t**4 + 3.d0*t**5 - t**6)
+      ds = (ds + (param1+t*param2)*(3.d0*t**2 - 3.d0*4.d0*t**3 + 3.d0*5.d0*t**4 - 6.d0*t**5) + &
+        param2*(t**3 - 3.d0*t**4 + 3.d0*t**5 - t**6)) / (rmax - rmin)
+    end if
+  end subroutine cc3_switch
+  subroutine cc3_step(t, f, df)
+!
+!  Smooth step: f = 1 for t <= 0, f = 0 for t >= 1, and the quintic
+!  1 - 10t^3 + 15t^4 - 6t^5 in between (continuous first and second derivatives);
+!  df = df/dt.
+!
+    implicit none
+    double precision, intent (in) :: t
+    double precision, intent (out) :: f, df
+    if (t <= 0.d0) then
+      f = 1.d0
+      df = 0.d0
+    else if (t < 1.d0) then
+      f = 1.d0 - 10.d0*t**3 + 15.d0*t**4 - 6.d0*t**5
+      df = - 10.d0*3.d0*t**2 + 15.d0*4.d0*t**3 - 6.d0*5.d0*t**4
+    else
+      f = 0.d0
+      df = 0.d0
+    end if
+  end subroutine cc3_step
 !
 !
 !

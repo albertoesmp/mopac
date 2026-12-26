@@ -28,6 +28,7 @@
   use chanel_C, only : iw
   use elemts_C, only: elemnt
   use parameters_C, only: par7, par8, par9, par10
+  use atomradii_C, only: atom_radius_d3
   implicit none
   double precision, intent (inout) ::  dxyz(3, numat*l123)
   logical, intent (in):: l_grad
@@ -68,26 +69,11 @@
        7.8496d0,  7.3278d0,  7.4820d0, 13.5124d0, 11.6554d0, 10.0959d0,  9.7340d0, &
        8.8584d0,  8.0125d0, 29.8135d0, 26.3157d0, 19.1885d0, 15.8542d0, 16.1305d0, &
       15.6161d0, 15.1226d0, 16.1576d0/
-!
-! covalent radii (taken from Pyykko and Atsumid0, Chem. Eur. J. 15d0, 2009d0, 188 - 197)
-! values for metals decreased by 10 %
-!
-      data rcov/ &
-      0.32d0, 0.46d0, 1.20d0, 0.94d0, 0.77d0, 0.75d0, 0.71d0, 0.63d0, 0.64d0, 0.67d0, &
-      1.40d0, 1.25d0, 1.13d0, 1.04d0, 1.10d0, 1.02d0, 0.99d0, 0.96d0, 1.76d0, 1.54d0, &
-      1.33d0, 1.22d0, 1.21d0, 1.10d0, 1.07d0, 1.04d0, 1.00d0, 0.99d0, 1.01d0, 1.09d0, &
-      1.12d0, 1.09d0, 1.15d0, 1.10d0, 1.14d0, 1.17d0, 1.89d0, 1.67d0, 1.47d0, 1.39d0, &
-      1.32d0, 1.24d0, 1.15d0, 1.13d0, 1.13d0, 1.08d0, 1.15d0, 1.23d0, 1.28d0, 1.26d0, &
-      1.26d0, 1.23d0, 1.32d0, 1.31d0, 2.09d0, 1.76d0, 1.62d0, 1.47d0, 1.58d0, 1.57d0, &
-      1.56d0, 1.55d0, 1.51d0, 1.52d0, 1.51d0, 1.50d0, 1.49d0, 1.49d0, 1.48d0, 1.53d0, &
-      1.46d0, 1.37d0, 1.31d0, 1.23d0, 1.18d0, 1.16d0, 1.11d0, 1.12d0, 1.13d0, 1.32d0, &
-      1.30d0, 1.30d0, 1.36d0, 1.31d0, 1.38d0, 1.42d0, 2.01d0, 1.81d0, 1.67d0, 1.58d0, &
-      1.52d0, 1.53d0, 1.54d0, 1.55d0/
      if (icalcn /= numcal) then
         icalcn = numcal
         if (first) then
           first = .false.
-          rcov = 4.d0/3.d0*rcov/a0
+          rcov = 4.d0/3.d0*atom_radius_d3/a0
           au_to_kcal = fpc_9*fpc_2/a0
           do i = 1, max_elem
             r2r4(i) = sqrt(0.5d0*r2r4(i)*sqrt(float(i)))
