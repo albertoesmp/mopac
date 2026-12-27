@@ -55,6 +55,17 @@
         halfe, gs, capps, incitr, timitr, frst, bfrst, ready, glow,  &
         makea, makeb, getout, l_param, opendd, tlimit
       integer :: iopc_calcp
+!
+!  PULAY'S CONVERGER (PKEY: KEYWORD PULAY GIVEN). PULY: IN USE THIS ITERATION
+!  (PULAY STEP, CONSTANT SHIFT, NO CNVG). IT STARTS ONCE THE DENSITY HAS
+!  SETTLED (PWAIT); THE DEFAULT CONVERGER TAKES OVER IF IT STOPS REDUCING
+!  ITS ERROR (PDROP). SHPUL, SHPULB: SHIFT IN THE STORED FOCK MATRICES.
+!
+      logical :: pkey, puly, pwait, pdrop
+      integer :: nbest
+      double precision :: plbest, shuse, shuseb, shpul, shpulb
+      double precision, parameter :: plpul = 1.D-3
+      integer, parameter :: npwait = 50, nstag = 20
       integer, save :: w_escf = 0, w_diff = 0, numcal_w = -1   ! printed column widths, see grow_f
       character, dimension(3) :: abprt*5
       double precision, external :: capcor, helect, meci, reada, seconds
@@ -294,6 +305,15 @@
         end if
       end if
       camkin = index(keywrd,' KING') + index(keywrd,' CAMP') /= 0
+      pkey = index(keywrd,' PULAY') /= 0
+      pwait = pkey
+      pdrop = .false.
+      plbest = huge(1.D0)
+      nbest = 0
+      shuse = 0.D0
+      shuseb = 0.D0
+      shpul = 0.D0
+      shpulb = 0.D0
 !
 !  TURN OFF SHIFT IF NOT A FULL SCF.
 !
@@ -353,13 +373,15 @@
           '     TIME FOR ITERATION:', titer - titer0, ' WALL CLOCK SECONDS'
         titer0 = titer
       end if
-      if (niter > itrmax - 10 .and. .not.allcon) then
+      if (niter > itrmax - 10 .and. (.not.allcon .or. pdrop)) then
 !***********************************************************************
 !                                                                      *
 !                   SWITCH ON ALL CONVERGERS                           *
 !                                                                      *
 !***********************************************************************
         okpuly = .true.
+        pwait = .false.
+        pdrop = .false.
         camkin = .not. halfe
           if (itrmax > 2) write (iw, &
       '(2/,'' ALL CONVERGERS ARE NOW FORCED ON'',/,'' SHIFT=10,&
@@ -375,11 +397,13 @@
         end if
         go to 180
       end if
+      puly = okpuly .and. .not.(pwait .or. pdrop)
 !***********************************************************************
 !                                                                      *
 !                        MAKE THE ALPHA FOCK MATRIX                    *
 !                                                                      *
 !***********************************************************************
+      shuse = 0.D0
       if (abs(shift)>1.D-10 .and. bshift/=0.D0) then
         l = 0
         if (niter > 1) then
@@ -419,7 +443,7 @@
 !  IF THE SHIFT IS ALLOWED TO VARY, THESE CONVERGERS WILL NOT
 !  WORK PROPERLY.
 !
-          if (okpuly .or. abs(bshift-4.44D0)<1.D-5) then
+          if (puly .or. abs(bshift-4.44D0)<1.D-5) then
             shift = -8.D0
             if (newdg) shift = 0.D0
           end if
@@ -431,7 +455,7 @@
             end if
             if (diff > 0.D0) shiftb = min(4.D0,shiftb)
             shiftb = max(-20.D0,min(shfmax,shiftb))
-            if (okpuly .or. abs(bshift-4.44D0)<1.D-5) then
+            if (puly .or. abs(bshift-4.44D0)<1.D-5) then
               shiftb = -8.D0
               if (newdg) shiftb = 0.D0
             end if
@@ -456,6 +480,7 @@
         do i=1,norbs
            f(i*(i+1)/2) = f(i*(i+1)/2) - shift
         end do
+        shuse = shift
       else if (last==0 .and. niter<2 .and. fulscf) then
 !
 !  SLIGHTLY PERTURB THE FOCK MATRIX IN CASE THE SYSTEM IS
@@ -578,7 +603,9 @@
 !                                                                      *
 !***********************************************************************
       if (uhf) then
+        shuseb = 0.D0
         if (shiftb /= 0.D0) then
+          shuseb = shiftb
           l = 0
           do i = 1, norbs
             if (i > 0) then
@@ -698,6 +725,7 @@
         shift = 0.D0
         shiftb = 0.D0
         f(:mpack) = h(:mpack)
+        shuse = 0.D0
         makea = .TRUE.
         makeb = .TRUE.
         go to 320
@@ -828,7 +856,12 @@
 !                        INVOKE PULAY'S CONVERGER                      *
 !                                                                      *
 !***********************************************************************
-           if (okpuly .and. makea .and. iredy>1) then
+           if (puly .and. makea .and. iredy>1) then
+!
+!  A NEW SHIFT IN THE FOCK MATRIX MAKES THE STORED ONES INCOMPATIBLE: RESTART
+!
+            if (pkey .and. shuse /= shpul) frst = .true.
+            shpul = shuse
             if (.not. Allocated (pulay_work1)) then
               allocate (pulay_work1(norbs, norbs), pulay_work2(norbs, norbs), &
               & pulay_work3(norbs, norbs), stat=i)
@@ -901,7 +934,7 @@
         if (timitr) call timer ('BEFORE DENSIT')
         if (uhf) then
           call density_for_GPU (c, fract, nalpha, nalpha_open, 1.d0, mpack,norbs, 1, pa, iopc_calcp)
-          if (modea /= 3 .and. .not. (newdg .and. okpuly)) then
+          if (modea /= 3 .and. .not. (newdg .and. puly)) then
             i = niter
             if (camkin) i = 7
             call cnvg (pa, pold, pold2,  i, pl)
@@ -912,7 +945,7 @@
           else
             call density_for_GPU (c, fract, na2el, na1el, 2.d0, mpack, norbs, 1, p, iopc_calcp)
           end if
-          if (modea/=3 .and. .not.(newdg .and. okpuly)) then
+          if (modea/=3 .and. .not.(newdg .and. puly)) then
             call cnvg (p, pold, pold2,  niter, pl)
         end if
       end if
@@ -949,7 +982,9 @@
 !                        INVOKE PULAY'S CONVERGER                      *
 !                                                                      *
 !***********************************************************************
-            if (okpuly .and. makeb .and. iredy>1) then
+            if (puly .and. makeb .and. iredy>1) then
+              if (pkey .and. shuseb /= shpulb) bfrst = .true.
+              shpulb = shuseb
               if (.not. Allocated (pulay_work1)) then
                 allocate (pulay_work1(norbs, norbs), pulay_work2(norbs, norbs), &
                 & pulay_work3(norbs, norbs), stat=i)
@@ -1019,7 +1054,7 @@
 !***********************************************************************
         if (timitr) call timer ('BEFORE B-DENS')
         call density_for_GPU (cb, fract, nbeta, nbeta_open, 1.d0, mpack, norbs, 1, pb, iopc_calcp)
-        if (.not.(newdg .and. okpuly)) then
+        if (.not.(newdg .and. puly)) then
           i = niter
           if (camkin) i = 7
           call cnvg (pb, pbold, pbold2, i, plb)
@@ -1051,6 +1086,36 @@
         call vecprt (p, norbs)
       end if
       if (itrmax < 3) return
+!
+!  PULAY'S CONVERGER GOES TO THE NEAREST SELF-CONSISTENT SOLUTION, WHICH
+!  CAN BE AN EXCITED ONE: START IT ONCE THE DENSITY HAS SETTLED. IF IT
+!  STOPS REDUCING ITS ERROR, HAND OVER TO THE DEFAULT CONVERGER, WITH THE
+!  USUAL SWITCH TO ALL CONVERGERS NEAR THE ITERATION LIMIT. PULAY KEEPS ITS
+!  HISTORY IN POLD AND POLD2, SO CNVG RESTARTS FROM THE CURRENT DENSITY.
+!
+      if (pwait .and. niter > 2 .and. (max(pl, plb) < plpul .or. &
+        niter > min(npwait, itrmax/3))) pwait = .false.
+      if (puly .and. newdg .and. iredy > 1 .and. abs(bshift - 4.44D0) > 1.D-5) then
+        if (max(pl, plb) < 0.5D0*plbest) then
+          plbest = max(pl, plb)
+          nbest = niter
+        else if (niter - nbest > nstag) then
+          pdrop = .true.
+          if (uhf) then
+            call dcopy(mpack, pa, 1, pold, 1)
+            call dcopy(mpack, pb, 1, pbold, 1)
+            forall (i=1:norbs)
+              pold2(i) = pa((i*(i+1))/2)
+              pbold2(i) = pb((i*(i+1))/2)
+            endforall
+          else
+            call dcopy(mpack, p, 1, pold, 1)
+            forall (i=1:norbs)
+              pold2(i) = p((i*(i+1))/2)
+            endforall
+          end if
+        end if
+      end if
       oknewd = pl<sellim .or. oknewd
       newdg = pl<trans .and. oknewd .or. newdg
       if (pl < trans*0.3333D0) oknewd = .TRUE.
@@ -1107,10 +1172,11 @@
       if (debug) write (iw, '('' NO. OF ITERATIONS ='',I6)') niter
       if (allcon .and. abs(bshift - 4.44D0) < 1.D-7) then
         camkin = .FALSE.
-        allcon = .FALSE.
         newdg = .FALSE.
         bshift = -10.D0
-        okpuly = .FALSE.
+!  BACK TO THE CONVERGER THE USER ASKED FOR
+        okpuly = index(keywrd,' PULAY') /= 0
+        allcon = okpuly
       end if
       shift = 1.D0
       escf = (ee + enuclr)*enrgy + atheat

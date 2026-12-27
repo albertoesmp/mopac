@@ -219,10 +219,10 @@ subroutine test_mopac_scf3(nfail)
     allocate(test_target%coord_update(5*3))
     test_target%coord_update = test_in%coord
     allocate(test_target%coord_deriv(5*3))
-    test_target%coord_deriv(1) = -56.555674d0
+    test_target%coord_deriv(1) = -56.658803d0
     test_target%coord_deriv(2) = 5.666779d0
     test_target%coord_deriv(3) = 0.0d0
-    test_target%coord_deriv(4) = 51.892466d0
+    test_target%coord_deriv(4) = 51.996269d0
     test_target%coord_deriv(5) = -3.765247d0
     test_target%coord_deriv(6) = 0.0d0
     test_target%coord_deriv(7) = 6.431279d0
@@ -240,7 +240,7 @@ subroutine test_mopac_scf3(nfail)
     test_target%charge(3) = 0.160803d0
     test_target%charge(4) = 0.168298d0
     test_target%charge(5) = 0.168720d0
-    test_target%dipole(1) = -0.173d0
+    test_target%dipole(1) = -0.174d0
     test_target%dipole(2) = -0.463d0
     test_target%dipole(3) = 0.0d0
     test_target%stress(:) = 0.0d0
